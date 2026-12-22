@@ -1,4 +1,4 @@
-﻿from app.services.historical_rules import load_rules
+from app.services.historical_rules import load_rules
 def test_historical_rules_load():
     rules = load_rules()
     assert len(rules) == 6

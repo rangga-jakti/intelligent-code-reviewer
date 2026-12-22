@@ -121,3 +121,6 @@ query = "SELECT * FROM users WHERE id = '" + user_id + "'"
 
     assert matches
     assert matches[0]["id"] == "3"
+
+def test_empty_code_and_findings_match_nothing():
+    assert match_historical_rules(code="", findings=[], historical_rules=RULES) == []

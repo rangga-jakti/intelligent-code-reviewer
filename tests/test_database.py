@@ -187,3 +187,53 @@ def test_review_progress_isolated_between_users(tmp_path, monkeypatch):
     assert progress_b["best_quality"] == 7.0
     assert progress_b["latest_quality"] == 7.0
     assert progress_b["improvement"] == 0.0
+
+def test_api_key_is_hashed_at_rest(tmp_path, monkeypatch):
+    import app.services.database as database
+
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "test_reviews.db")
+    database.init_db()
+
+    plain_key = "plain-text-key-for-test"
+    database.create_user(username="hash-user", api_key=plain_key)
+
+    with database.get_connection() as connection:
+        stored = connection.execute(
+            "SELECT api_key FROM users WHERE username = ?",
+            ("hash-user",),
+        ).fetchone()["api_key"]
+
+    assert stored != plain_key
+    assert plain_key not in stored
+
+    user = database.get_user_by_api_key(plain_key)
+    assert user is not None
+    assert user["username"] == "hash-user"
+    assert "api_key" not in user
+
+    assert database.get_user_by_api_key("wrong-key") is None
+
+
+def test_get_reviews_respects_limit(tmp_path, monkeypatch):
+    import app.services.database as database
+
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "test_reviews.db")
+    database.init_db()
+
+    user_id = database.create_user(
+        username="limit-user",
+        api_key="limit-key",
+    )
+    for index in range(5):
+        database.save_review(
+            user_id=user_id,
+            language="python",
+            code=f"print({index})",
+            quality_rating=9.0,
+            summary=f"Review {index}",
+        )
+
+    reviews = database.get_reviews(user_id=user_id, limit=2)
+
+    assert len(reviews) == 2
+    assert reviews[0]["summary"] == "Review 4"
