@@ -1,8 +1,25 @@
+import hashlib
+import os
 import sqlite3
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-DB_PATH = Path("data/reviews.db")
+# Anchored to the project root so the app works no matter which directory
+# uvicorn is started from. REVIEW_DATABASE_PATH can point elsewhere, for
+# example a mounted volume in a container.
+DB_PATH = Path(
+    os.getenv("REVIEW_DATABASE_PATH", PROJECT_ROOT / "data" / "reviews.db")
+)
+
+
+def hash_api_key(api_key: str) -> str:
+    """API keys are stored as SHA-256 hashes, never in plain text.
+
+    The keys themselves are high-entropy random tokens, so a fast hash is
+    the right tool here (unlike human passwords, which need a slow KDF).
+    """
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
 
 
 def get_connection() -> sqlite3.Connection:
@@ -10,6 +27,7 @@ def get_connection() -> sqlite3.Connection:
 
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
 
     return connection
 
@@ -27,12 +45,8 @@ def init_db() -> None:
             """
         )
 
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO users (id, username, api_key)
-            VALUES (1, 'default', 'dev-default-key')
-            """
-        )
+        # No default or seeded user. Every account registers through
+        # POST /users and receives its own random API key.
 
         reviews_exists = connection.execute(
             """
@@ -48,7 +62,7 @@ def init_db() -> None:
                 """
                 CREATE TABLE reviews (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL DEFAULT 1,
+                    user_id INTEGER NOT NULL,
                     language TEXT NOT NULL,
                     code TEXT NOT NULL,
                     quality_rating REAL NOT NULL,
@@ -77,17 +91,14 @@ def init_db() -> None:
         connection.commit()
 
 
-def create_user(
-    username: str,
-    api_key: str,
-) -> int:
+def create_user(username: str, api_key: str) -> int:
     with get_connection() as connection:
         cursor = connection.execute(
             """
             INSERT INTO users (username, api_key)
             VALUES (?, ?)
             """,
-            (username, api_key),
+            (username, hash_api_key(api_key)),
         )
 
         connection.commit()
@@ -95,17 +106,15 @@ def create_user(
         return cursor.lastrowid
 
 
-def get_user_by_api_key(
-    api_key: str,
-) -> dict | None:
+def get_user_by_api_key(api_key: str) -> dict | None:
     with get_connection() as connection:
         row = connection.execute(
             """
-            SELECT id, username, api_key, created_at
+            SELECT id, username, created_at
             FROM users
             WHERE api_key = ?
             """,
-            (api_key,),
+            (hash_api_key(api_key),),
         ).fetchone()
 
         return dict(row) if row else None
@@ -130,13 +139,7 @@ def save_review(
             )
             VALUES (?, ?, ?, ?, ?)
             """,
-            (
-                user_id,
-                language,
-                code,
-                quality_rating,
-                summary,
-            ),
+            (user_id, language, code, quality_rating, summary),
         )
 
         connection.commit()
@@ -146,7 +149,10 @@ def save_review(
 
 def get_reviews(
     user_id: int | None = None,
+    limit: int = 50,
 ) -> list[dict]:
+    limit = max(1, min(limit, 200))
+
     with get_connection() as connection:
         if user_id is None:
             rows = connection.execute(
@@ -161,7 +167,9 @@ def get_reviews(
                     created_at
                 FROM reviews
                 ORDER BY id DESC
-                """
+                LIMIT ?
+                """,
+                (limit,),
             ).fetchall()
         else:
             rows = connection.execute(
@@ -177,11 +185,13 @@ def get_reviews(
                 FROM reviews
                 WHERE user_id = ?
                 ORDER BY id DESC
+                LIMIT ?
                 """,
-                (user_id,),
+                (user_id, limit),
             ).fetchall()
 
         return [dict(row) for row in rows]
+
 
 def get_review_progress(user_id: int) -> dict:
     with get_connection() as connection:
@@ -225,17 +235,11 @@ def get_review_progress(user_id: int) -> dict:
         first_quality = row["first_quality"]
         latest_quality = row["latest_quality"]
 
-        improvement = round(
-            latest_quality - first_quality,
-            1,
-        )
+        improvement = round(latest_quality - first_quality, 1)
 
         return {
             "total_reviews": total_reviews,
-            "average_quality": round(
-                row["average_quality"],
-                1,
-            ),
+            "average_quality": round(row["average_quality"], 1),
             "best_quality": row["best_quality"],
             "latest_quality": latest_quality,
             "improvement": improvement,

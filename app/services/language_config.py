@@ -1,4 +1,4 @@
-﻿SUPPORTED_LANGUAGES = {
+SUPPORTED_LANGUAGES = {
     "python": {
         "name": "Python",
         "extensions": [".py"],
