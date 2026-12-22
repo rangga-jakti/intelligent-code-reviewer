@@ -65,7 +65,7 @@ def review_code(
     request: ReviewRequest,
     current_user: dict = Depends(get_current_user),
 ):
-try:
+    try:
         get_language_config(request.language)
     except ValueError as exc:
         raise HTTPException(
