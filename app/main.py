@@ -65,18 +65,18 @@ def review_code(
     request: ReviewRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    if not GROQ_API_KEY:
-        raise HTTPException(
-            status_code=500,
-            detail="GROQ_API_KEY is not configured.",
-        )
-
-    try:
+try:
         get_language_config(request.language)
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
             detail=str(exc),
+        )
+
+    if not GROQ_API_KEY:
+        raise HTTPException(
+            status_code=500,
+            detail="GROQ_API_KEY is not configured.",
         )
 
     try:
