@@ -1,4 +1,4 @@
-﻿id,type,description
+id,type,description
 1,formatting,Avoid single-character variable names - they hurt readability
 2,performance,Cache repeated database lookups inside the request loop
 3,security,Never interpolate raw user input directly into SQL queries
