@@ -1,12 +1,3 @@
-1. Isi .env.example
-
-Jalankan:
-
-@'
-GROQ_API_KEY=your_groq_api_key_here
-'@ | Set-Content -Encoding UTF8 .env.example
-2. Buat README portfolio-grade
-@'
 # 24/7 Intelligent Code Reviewer
 
 AI-powered code quality and security analysis built with FastAPI, Groq, SQLite, and a lightweight web dashboard.
@@ -244,7 +235,7 @@ Developer Progress
 
 Automated test suite:
 
-37 passed
+Run the automated test suite with `python -m pytest -q`.
 Demo
 
 A short product demonstration can show:
@@ -270,13 +261,8 @@ Team-level analytics
 Cloud deployment
 Role-based access control
 Feedback-driven review improvement
-License
+## License
 
 This project is intended as a portfolio and engineering demonstration project.
-'@ | Set-Content -Encoding UTF8 README.md
 
-
-### 3. Cek hasilnya
-
-```powershell
-Get-ChildItem README.md,.env.example | Select-Object Name,Length
+MIT License. See LICENSE for details.
