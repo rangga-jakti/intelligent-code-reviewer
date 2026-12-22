@@ -1,9 +1,48 @@
-﻿const API_BASE = "http://127.0.0.1:8000";
+// Same-origin API: the dashboard is served by the FastAPI app itself, so
+// relative paths work on any host and port.
+const API_BASE = "";
 
 const reviewButton = document.getElementById("reviewButton");
 const buttonText = document.getElementById("buttonText");
 const spinner = document.getElementById("spinner");
 const errorBox = document.getElementById("error");
+
+const SAMPLES = {
+    "python-sqli": {
+        language: "python",
+        code: [
+            "def get_user(user_id):",
+            "    query = \"SELECT * FROM users WHERE id = \" + user_id",
+            "    return execute(query)"
+        ].join("\n")
+    },
+    "python-clean": {
+        language: "python",
+        code: [
+            "def get_user(cursor, user_id):",
+            "    cursor.execute(",
+            "        \"SELECT id, username FROM users WHERE id = ?\",",
+            "        (user_id,),",
+            "    )",
+            "    return cursor.fetchone()"
+        ].join("\n")
+    },
+    "javascript-xss": {
+        language: "javascript",
+        code: [
+            "var name = location.hash.slice(1);",
+            "document.getElementById(\"greeting\").innerHTML = \"Hello \" + name;",
+            "eval(name);"
+        ].join("\n")
+    },
+    "sql-delete": {
+        language: "sql",
+        code: [
+            "SELECT * FROM sessions;",
+            "DELETE FROM sessions;"
+        ].join("\n")
+    }
+};
 
 function showError(message) {
     errorBox.textContent = message;
@@ -21,13 +60,38 @@ function setLoading(loading) {
     spinner.classList.toggle("hidden", !loading);
 }
 
-function escapeHtml(value) {
-    return String(value)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#039;");
+// FastAPI validation errors return detail as a list of objects, while
+// application errors return a string. Handle both.
+function errorMessage(data, fallback) {
+    if (!data || !data.detail) {
+        return fallback;
+    }
+    if (typeof data.detail === "string") {
+        return data.detail;
+    }
+    if (Array.isArray(data.detail)) {
+        return data.detail.map((item) => item.msg || "Invalid input").join("; ");
+    }
+    return fallback;
+}
+
+async function checkHealth() {
+    const dot = document.getElementById("statusDot");
+    const text = document.getElementById("statusText");
+    try {
+        const response = await fetch(`${API_BASE}/health`);
+        if (!response.ok) {
+            throw new Error("health check failed");
+        }
+        const data = await response.json();
+        dot.className = "status-dot";
+        text.textContent = data.groq_configured
+            ? "API connected · Groq enrichment on"
+            : "API connected · rule-based review";
+    } catch (error) {
+        dot.className = "status-dot status-down";
+        text.textContent = "API unreachable";
+    }
 }
 
 function renderFindings(findings) {
@@ -35,7 +99,7 @@ function renderFindings(findings) {
     container.innerHTML = "";
 
     if (!findings.length) {
-        container.innerHTML = "<p>No issues detected. Nice work.</p>";
+        container.innerHTML = "<p>No issues matched the checks. Nice work.</p>";
         return;
     }
 
@@ -108,6 +172,8 @@ function renderResult(data) {
     document.getElementById("practiceCount").textContent = data.best_practices.length;
     document.getElementById("optimizationCount").textContent = data.optimizations.length;
     document.getElementById("summary").textContent = data.summary;
+    document.getElementById("engineBadge").textContent =
+        data.engine === "groq" ? "Groq review" : "Rule-based review";
 
     renderFindings(data.findings);
     renderList("bestPractices", data.best_practices);
@@ -144,54 +210,6 @@ async function loadProgress(apiKey) {
     document.getElementById("progressSection").classList.remove("hidden");
 }
 
-reviewButton.addEventListener("click", async () => {
-    clearError();
-
-    const apiKey = document.getElementById("apiKey").value.trim();
-    const language = document.getElementById("language").value;
-    const code = document.getElementById("code").value;
-
-    if (!apiKey) {
-        showError("Please enter your API key.");
-        return;
-    }
-
-    if (!code.trim()) {
-        showError("Please enter some code to review.");
-        return;
-    }
-
-    setLoading(true);
-
-    try {
-        const response = await fetch(`${API_BASE}/review`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-API-Key": apiKey
-            },
-            body: JSON.stringify({
-                language,
-                code
-            })
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.detail || "Review request failed.");
-        }
-
-        renderResult(data);
-        await loadProgress(apiKey);
-        await loadHistory(apiKey);
-
-    } catch (error) {
-        showError(error.message);
-    } finally {
-        setLoading(false);
-    }
-});
 async function loadHistory(apiKey) {
     const response = await fetch(`${API_BASE}/reviews`, {
         headers: {
@@ -236,3 +254,94 @@ async function loadHistory(apiKey) {
     document.getElementById("historySection").classList.remove("hidden");
 }
 
+document.getElementById("registerButton").addEventListener("click", async () => {
+    clearError();
+    const username = document.getElementById("username").value.trim();
+    const note = document.getElementById("registerNote");
+
+    if (username.length < 3) {
+        showError("Choose a username with at least 3 characters.");
+        return;
+    }
+
+    try {
+        const response = await fetch(`${API_BASE}/users`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ username })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(errorMessage(data, "Could not create an API key."));
+        }
+        document.getElementById("apiKey").value = data.api_key;
+        note.textContent =
+            "API key created for " + data.username +
+            " and filled in below. Copy it now, it will not be shown again.";
+        note.classList.remove("hidden");
+    } catch (error) {
+        showError(error.message);
+    }
+});
+
+document.getElementById("sample").addEventListener("change", (event) => {
+    const sample = SAMPLES[event.target.value];
+    if (!sample) {
+        return;
+    }
+    document.getElementById("language").value = sample.language;
+    document.getElementById("code").value = sample.code;
+});
+
+reviewButton.addEventListener("click", async () => {
+    clearError();
+
+    const apiKey = document.getElementById("apiKey").value.trim();
+    const language = document.getElementById("language").value;
+    const code = document.getElementById("code").value;
+
+    if (!apiKey) {
+        showError("Create an API key above, or paste an existing one.");
+        return;
+    }
+
+    if (!code.trim()) {
+        showError("Please enter some code to review.");
+        return;
+    }
+
+    setLoading(true);
+
+    try {
+        const response = await fetch(`${API_BASE}/review`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-API-Key": apiKey
+            },
+            body: JSON.stringify({
+                language,
+                code
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(errorMessage(data, "Review request failed."));
+        }
+
+        renderResult(data);
+        await loadProgress(apiKey);
+        await loadHistory(apiKey);
+
+    } catch (error) {
+        showError(error.message);
+    } finally {
+        setLoading(false);
+    }
+});
+
+checkHealth();
