@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# When several commits land in quick succession, cancel the runs for the
+# superseded commits instead of letting them finish and report failures
+# for trees that were never meant to stand on their own.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
